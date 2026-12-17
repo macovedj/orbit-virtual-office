@@ -109,8 +109,10 @@ export function useMedia({
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [peerStates, setPeerStates] = useState<Record<string, PeerConnState>>({});
   const [hasTurn, setHasTurn] = useState(false);
+  const [rtcReady, setRtcReady] = useState(false);
 
   const rtcConfigRef = useRef<RTCConfiguration>({ iceServers: DEFAULT_ICE_SERVERS });
+  const rtcReadyRef = useRef(false);
   const sendSignalRef = useRef(sendSignal);
   const notifyRef = useRef(notify);
   const localRef = useRef(local);
@@ -145,7 +147,12 @@ export function useMedia({
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/rtc-config", { cache: "no-store" })
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = window.setTimeout(() => controller?.abort(), 4000);
+    fetch("/rtc-config", {
+      cache: "no-store",
+      signal: controller?.signal,
+    })
       .then((res) =>
         res.ok && res.headers.get("content-type")?.includes("application/json")
           ? res.json()
@@ -165,9 +172,18 @@ export function useMedia({
           setHasTurn(Boolean(data.hasTurn));
         },
       )
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        window.clearTimeout(timer);
+        if (!cancelled) {
+          rtcReadyRef.current = true;
+          setRtcReady(true);
+        }
+      });
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
+      controller?.abort();
     };
   }, []);
 
@@ -474,6 +490,14 @@ export function useMedia({
 
       let state = peersMapRef.current.get(from);
       if (!state) {
+        if (!rtcReadyRef.current) {
+          const queue = pendingSignalsRef.current.get(from) ?? [];
+          if (queue.length < 32) {
+            queue.push(wire);
+            pendingSignalsRef.current.set(from, queue);
+          }
+          return;
+        }
         const knownPeer = peersRef.current.find((p) => p.id === from);
         if (knownPeer && signal(localRef.current, knownPeer) > 0) {
           state = createPeer(from);
@@ -729,7 +753,11 @@ export function useMedia({
   }, [handleSignal, subscribeSignal]);
 
   useEffect(() => {
-    if (typeof RTCPeerConnection === "undefined" || typeof MediaStream === "undefined") {
+    if (
+      !rtcReady ||
+      typeof RTCPeerConnection === "undefined" ||
+      typeof MediaStream === "undefined"
+    ) {
       return;
     }
     const visiblePeers = new Set<string>();
@@ -745,7 +773,7 @@ export function useMedia({
         closePeer(peerId);
       }
     }
-  }, [closePeer, createPeer, local, peers]);
+  }, [closePeer, createPeer, local, peers, rtcReady]);
 
   useEffect(() => {
     let cancelled = false;

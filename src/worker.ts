@@ -138,13 +138,29 @@ async function getRtcConfig(env: Env): Promise<{ iceServers: IceServer[]; hasTur
     }
 
     const data = (await res.json()) as { iceServers?: IceServer | IceServer[] };
-    const extra = data.iceServers
+    const rawExtra = data.iceServers
       ? Array.isArray(data.iceServers)
         ? data.iceServers
         : [data.iceServers]
       : [];
 
-    if (extra.length === 0) {
+    const extra: IceServer[] = [];
+    for (const server of rawExtra) {
+      if (!server || typeof server !== 'object') continue;
+      const rawUrls = Array.isArray(server.urls) ? server.urls : [server.urls];
+      const filteredUrls = rawUrls.filter(
+        (u): u is string => typeof u === 'string' && !/:53(?:$|\?)/i.test(u),
+      );
+      if (filteredUrls.length === 0) continue;
+      extra.push({ ...server, urls: filteredUrls });
+    }
+
+    const hasTurn = extra.some((server) => {
+      const list = Array.isArray(server.urls) ? server.urls : [server.urls];
+      return list.some((u) => u.startsWith('turn:') || u.startsWith('turns:'));
+    });
+
+    if (!hasTurn) {
       return { iceServers: DEFAULT_STUN, hasTurn: false };
     }
 
