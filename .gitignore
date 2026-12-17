@@ -1,0 +1,11 @@
+# Build and dependency output
+node_modules/
+dist/
+.wrangler/
+target/
+.wjs-pm-rollback/
+
+# Local settings and keys, kept out of commits
+.env
+.env.*
+!.env.example

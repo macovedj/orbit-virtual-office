@@ -1,0 +1,36 @@
+{
+  "name": "build-a-complete-polished-kumosp",
+  "version": "1.0.0",
+  "description": "Orbit, a spatial virtual office for distributed teams.",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "deploy": "npm run build && WRANGLER_SEND_METRICS=false npx --yes wrangler deploy",
+    "cf-typegen": "WRANGLER_SEND_METRICS=false npx --yes wrangler types"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://git.edit-staging.dev/kbmesan7mpo0.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261216.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  },
+  "overrides": {
+    "rolldown": "1.5.0"
+  }
+}
