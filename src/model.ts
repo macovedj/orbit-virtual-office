@@ -50,3 +50,19 @@ export function demoAt(seconds:number,floor:Floor):Avatar[] {
     return {...person,floor,x:a[0]+(b[0]-a[0])*smooth,y:a[1]+(b[1]-a[1])*smooth};
   });
 }
+
+const guestNames = ['Alex', 'Jordan', 'Taylor', 'Morgan', 'Casey', 'Riley', 'Avery', 'Quinn', 'Skyler', 'Rowan', 'Kai', 'Sage'];
+const guestRoles = ['Product Designer', 'Frontend Engineer', 'Systems Architect', 'Creative Technologist', 'Design Engineer', 'Platform Lead'];
+export function createInitialProfile(): Profile {
+  const name = guestNames[Math.floor(Math.random() * guestNames.length)] + ' ' + (10 + Math.floor(Math.random() * 90));
+  const role = guestRoles[Math.floor(Math.random() * guestRoles.length)];
+  const color = colors[Math.floor(Math.random() * colors.length)];
+  const emoji = emojis[Math.floor(Math.random() * emojis.length)];
+  return { name, role, color, emoji, status: 'Available' };
+}
+export function randomStartPoint(): { x: number; y: number } {
+  return {
+    x: Math.round(startPoint.x + (Math.random() * 110 - 55)),
+    y: Math.round(startPoint.y + (Math.random() * 70 - 35)),
+  };
+}

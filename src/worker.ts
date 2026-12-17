@@ -14,6 +14,12 @@ type ClientSession = {
   avatar?: Avatar;
 };
 
+type IceServer = {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+};
+
 type IncomingEvent =
   | { type: 'hello'; avatar: unknown }
   | { type: 'avatar'; avatar: unknown }
@@ -25,7 +31,19 @@ type IncomingEvent =
 export interface Env {
   OFFICE_ROOM: DurableObjectNamespace;
   ASSETS: Fetcher;
+  CF_TURN_KEY_ID?: string;
+  CF_TURN_API_TOKEN?: string;
 }
+
+const DEFAULT_STUN: IceServer[] = [
+  {
+    urls: [
+      'stun:stun.cloudflare.com:3478',
+      'stun:stun.l.google.com:19302',
+      'stun:stun1.l.google.com:19302',
+    ],
+  },
+];
 
 function json(data: unknown, init?: ResponseInit): Response {
   return new Response(JSON.stringify(data), {
@@ -93,6 +111,50 @@ function validateAvatar(value: unknown): Avatar | null {
   }
 
   return avatar;
+}
+
+async function getRtcConfig(env: Env): Promise<{ iceServers: IceServer[]; hasTurn: boolean }> {
+  const keyId = env.CF_TURN_KEY_ID?.trim();
+  const apiToken = env.CF_TURN_API_TOKEN?.trim();
+  if (!keyId || !apiToken) {
+    return { iceServers: DEFAULT_STUN, hasTurn: false };
+  }
+
+  try {
+    const res = await fetch(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ttl: 3600 }),
+      }
+    );
+
+    if (!res.ok) {
+      return { iceServers: DEFAULT_STUN, hasTurn: false };
+    }
+
+    const data = (await res.json()) as { iceServers?: IceServer | IceServer[] };
+    const extra = data.iceServers
+      ? Array.isArray(data.iceServers)
+        ? data.iceServers
+        : [data.iceServers]
+      : [];
+
+    if (extra.length === 0) {
+      return { iceServers: DEFAULT_STUN, hasTurn: false };
+    }
+
+    return {
+      iceServers: [...DEFAULT_STUN, ...extra],
+      hasTurn: true,
+    };
+  } catch {
+    return { iceServers: DEFAULT_STUN, hasTurn: false };
+  }
 }
 
 export class OfficeRoom {
@@ -309,7 +371,7 @@ export class OfficeRoom {
     }
 
     this.send(ws, { type: 'chat', message });
-    for (const [targetWs, targetSession] of this.sessions.entries()) {
+    for (const [targetWs, targetSession] of Array.from(this.sessions.entries())) {
       if (targetWs === ws || !targetSession.avatar) continue;
       const strength = signal(from, targetSession.avatar);
       if (strength > 0) {
@@ -380,7 +442,7 @@ export class OfficeRoom {
   }
 
   private broadcast(exclude: WebSocket | null, payload: unknown): void {
-    for (const ws of this.sessions.keys()) {
+    for (const ws of Array.from(this.sessions.keys())) {
       if (exclude && ws === exclude) continue;
       this.send(ws, payload);
     }
@@ -393,6 +455,12 @@ export default {
 
     if (url.pathname === '/health') {
       return json({ ok: true, service: 'orbit-office' });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/rtc-config') {
+      return json(await getRtcConfig(env), {
+        headers: { 'cache-control': 'no-store' },
+      });
     }
 
     const match = url.pathname.match(/^\/room\/([a-zA-Z0-9_-]{1,64})\/(ws|health)$/);

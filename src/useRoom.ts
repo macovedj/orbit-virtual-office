@@ -52,11 +52,22 @@ export function useRoom(room: string, local: Avatar): RoomState {
   const localRef = useRef(local);
   const retriesRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
+  const heartbeatTimerRef = useRef<number | null>(null);
+  const serviceVerifiedRef = useRef(false);
+  const disposedRef = useRef(false);
   const listenersRef = useRef(new Set<(from: string, data: unknown) => void>());
   const connectRef = useRef<(nextRoom: string) => void>(() => {});
+  const probeRef = useRef<(nextRoom: string) => void>(() => {});
 
   roomRef.current = room;
   localRef.current = local;
+
+  const clearHeartbeat = useCallback(() => {
+    if (heartbeatTimerRef.current !== null) {
+      window.clearInterval(heartbeatTimerRef.current);
+      heartbeatTimerRef.current = null;
+    }
+  }, []);
 
   const clearReconnect = useCallback(() => {
     if (reconnectTimerRef.current !== null) {
@@ -73,14 +84,19 @@ export function useRoom(room: string, local: Avatar): RoomState {
   }, []);
 
   const scheduleReconnect = useCallback(() => {
+    if (disposedRef.current || !roomRef.current) return;
     clearReconnect();
     retriesRef.current += 1;
     const delay = Math.min(1000 * 2 ** Math.min(retriesRef.current, 5), 12000);
     reconnectTimerRef.current = window.setTimeout(() => {
       reconnectTimerRef.current = null;
       const currentRoom = roomRef.current;
-      if (!currentRoom) return;
-      connectRef.current(currentRoom);
+      if (disposedRef.current || !currentRoom) return;
+      if (serviceVerifiedRef.current) {
+        connectRef.current(currentRoom);
+      } else {
+        probeRef.current(currentRoom);
+      }
     }, delay);
   }, [clearReconnect]);
 
@@ -139,13 +155,25 @@ export function useRoom(room: string, local: Avatar): RoomState {
         return;
       }
 
+      if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+
       try {
         const ws = new WebSocket(wsEndpoint(nextRoom));
         wsRef.current = ws;
         setMode('connecting');
 
         ws.onopen = () => {
+          if (wsRef.current !== ws) {
+            ws.close();
+            return;
+          }
           retriesRef.current = 0;
+          clearHeartbeat();
+          heartbeatTimerRef.current = window.setInterval(() => {
+            sendRaw({ type: 'ping' });
+          }, 25000);
           sendRaw({ type: 'hello', avatar: localRef.current });
         };
 
@@ -161,9 +189,10 @@ export function useRoom(room: string, local: Avatar): RoomState {
         ws.onclose = () => {
           if (wsRef.current !== ws) return;
           wsRef.current = null;
+          clearHeartbeat();
           setPeers([]);
           setMode('preview');
-          if (roomRef.current) scheduleReconnect();
+          if (!disposedRef.current && roomRef.current) scheduleReconnect();
         };
 
         ws.onerror = () => {
@@ -171,15 +200,20 @@ export function useRoom(room: string, local: Avatar): RoomState {
         };
       } catch {
         setMode('preview');
+        scheduleReconnect();
       }
     },
-    [onIncoming, scheduleReconnect, sendRaw]
+    [clearHeartbeat, onIncoming, scheduleReconnect, sendRaw]
   );
 
   connectRef.current = connect;
 
   useEffect(() => {
+    disposedRef.current = false;
+    serviceVerifiedRef.current = false;
+    retriesRef.current = 0;
     clearReconnect();
+    clearHeartbeat();
 
     if (!room) {
       wsRef.current?.close();
@@ -191,39 +225,92 @@ export function useRoom(room: string, local: Avatar): RoomState {
       return;
     }
 
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 3500);
-    let disposed = false;
-    const probe = async () => {
+    let activeController: AbortController | null = null;
+    let activeTimeout: number | null = null;
+
+    const probe = async (targetRoom: string) => {
+      if (disposedRef.current || !targetRoom) return;
+      activeController?.abort();
+      if (activeTimeout !== null) window.clearTimeout(activeTimeout);
+
+      const controller = new AbortController();
+      activeController = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 8000);
+      activeTimeout = timeout;
+
+      let isViteFallback = false;
       try {
-        const health = new URL(wsEndpoint(room));
+        const health = new URL(wsEndpoint(targetRoom));
         health.protocol = health.protocol === 'wss:' ? 'https:' : 'http:';
         health.pathname = '/health';
         health.search = '';
         const response = await fetch(health, { signal: controller.signal, cache: 'no-store' });
-        if (response.ok && response.headers.get('content-type')?.includes('application/json') && (await response.json()).service === 'orbit-office') {
-          if (!disposed) connect(room);
+        const contentType = response.headers.get('content-type') ?? '';
+        if (response.ok && contentType.includes('application/json') && (await response.json()).service === 'orbit-office') {
+          serviceVerifiedRef.current = true;
+          retriesRef.current = 0;
+          if (!disposedRef.current) connect(targetRoom);
           return;
         }
+        if (contentType.includes('text/html') || response.status === 404) {
+          isViteFallback = true;
+        }
       } catch {
-        // Vite and static hosts do not provide a room service.
+        // Transient network/timeout or static preview without Worker
       } finally {
         window.clearTimeout(timeout);
+        if (activeTimeout === timeout) activeTimeout = null;
       }
-      if (!disposed) setMode('preview');
+
+      if (!disposedRef.current) {
+        setMode('preview');
+        if (!isViteFallback && retriesRef.current < 8) {
+          scheduleReconnect();
+        }
+      }
     };
-    void probe();
+
+    probeRef.current = (targetRoom: string) => {
+      void probe(targetRoom);
+    };
+
+    void probe(room);
+
+    const handleResume = () => {
+      if (disposedRef.current || !roomRef.current) return;
+      const ready = wsRef.current?.readyState;
+      if (ready === WebSocket.OPEN || ready === WebSocket.CONNECTING) return;
+      retriesRef.current = 0;
+      clearReconnect();
+      if (serviceVerifiedRef.current) {
+        connect(roomRef.current);
+      } else {
+        void probe(roomRef.current);
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleResume();
+      }
+    };
+
+    window.addEventListener('online', handleResume);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      disposed = true;
-      controller.abort();
-      window.clearTimeout(timeout);
+      disposedRef.current = true;
+      activeController?.abort();
+      if (activeTimeout !== null) window.clearTimeout(activeTimeout);
       clearReconnect();
+      clearHeartbeat();
+      window.removeEventListener('online', handleResume);
+      document.removeEventListener('visibilitychange', handleVisibility);
       const ws = wsRef.current;
       wsRef.current = null;
       ws?.close();
     };
-  }, [room, clearReconnect, connect]);
+  }, [room, clearHeartbeat, clearReconnect, connect, scheduleReconnect]);
 
   const lastSent = useRef(0);
   const pendingAvatar = useRef<number | null>(null);

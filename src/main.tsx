@@ -4,7 +4,7 @@ import { ArrowUpRight, Building2, Check, ChevronDown, Cloud, Layers3, MapPin, Pr
 import { Chat, CloudModal, Dock, InviteModal, ProfileModal } from './Controls';
 import { OfficeMap } from './OfficeMap';
 import { AvatarIcon, People } from './People';
-import { defaultProfile, demoAt, floors, HEIGHT, reactionOptions, signal, startPoint, WIDTH, type Avatar, type ChatMessage, type Floor, type Profile } from './model';
+import { createInitialProfile, defaultProfile, demoAt, floors, HEIGHT, randomStartPoint, reactionOptions, signal, WIDTH, type Avatar, type ChatMessage, type Floor, type Profile } from './model';
 import { useMedia } from './useMedia';
 import { useRoom } from './useRoom';
 import './index.css';
@@ -15,23 +15,25 @@ const roomName=(params.get('room')||'orbit-office').replace(/[^a-zA-Z0-9_-]/g,''
 const initialFloor=(Object.hasOwn(floors,params.get('floor')||'')?params.get('floor'):'office') as Floor;
 const id=globalThis.crypto?.randomUUID?.()??Math.random().toString(36).slice(2);
 const movementKeys = new Set(['w','a','s','d','arrowup','arrowleft','arrowdown','arrowright']);
-function loadProfile():Profile {try{return {...defaultProfile,...JSON.parse(localStorage.getItem('orbit-profile')||'{}')};}catch{return defaultProfile;}}
+const initialPoint=randomStartPoint();
+function loadProfile():Profile {try{const raw=localStorage.getItem('orbit-profile');if(raw)return {...defaultProfile,...JSON.parse(raw)};}catch{}const created=createInitialProfile();try{localStorage.setItem('orbit-profile',JSON.stringify(created));}catch{}return created;}
 
 function App(){
   const [profile,setProfile]=useState(loadProfile),[floor,setFloor]=useState<Floor>(initialFloor);
-  const [point,setPoint]=useState(startPoint),[target,setTarget]=useState<typeof startPoint|null>(null);
+  const [point,setPoint]=useState(initialPoint),[target,setTarget]=useState<{x:number;y:number}|null>(null);
   const [demo,setDemo]=useState(true),[demoTime,setDemoTime]=useState(0),[toast,setToast]=useState('');
   const [modal,setModal]=useState<'profile'|'cloud'|'invite'|null>(null),[floorMenu,setFloorMenu]=useState(false),[showChat,setShowChat]=useState(false);
   const [demoMessages,setDemoMessages]=useState<ChatMessage[]>([]),[demoReactions,setDemoReactions]=useState<Record<string,{emoji:string;time:number}>>({});
   const [mediaState,setMediaState]=useState({mic:false,camera:false,sharing:false});
-  const position=useRef(startPoint), destination=useRef<typeof startPoint|null>(null), keys=useRef(new Set<string>()), toastTimer=useRef(0);
+  const position=useRef(initialPoint), destination=useRef<{x:number;y:number}|null>(null), keys=useRef(new Set<string>()), toastTimer=useRef(0);
   const menuRef=useRef<HTMLDivElement>(null);
-  const demoReply=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const demoReply=useRef<ReturnType<typeof setTimeout>|null>(null), demoTouched=useRef(false);
   const local=useMemo<Avatar>(()=>({...profile,...point,...mediaState,id,floor}),[profile,point,mediaState,floor]);
   const room=useRoom(roomName,local);
   const notify=useCallback((text:string)=>{setToast(text);window.clearTimeout(toastTimer.current);toastTimer.current=window.setTimeout(()=>setToast(''),3300);},[]);
   const media=useMedia({local,peers:room.peers,sendSignal:room.sendSignal,subscribeSignal:room.subscribeSignal,notify});
   useEffect(()=>setMediaState({mic:media.mic,camera:media.camera,sharing:media.sharing}),[media.mic,media.camera,media.sharing]);
+  useEffect(()=>{if(room.peers.length>0&&!demoTouched.current)setDemo(false);},[room.peers.length]);
   const peers=useMemo(()=>[...room.peers.filter(p=>p.floor===floor),...(demo?demoAt(demoTime,floor):[])],[room.peers,floor,demo,demoTime]);
   const move=useCallback((x:number,y:number)=>{const p={x:Math.min(WIDTH-27,Math.max(27,x)),y:Math.min(HEIGHT-37,Math.max(35,y))};destination.current=p;setTarget(p);},[]);
   useEffect(()=>{
@@ -64,7 +66,8 @@ function App(){
     window.addEventListener('pointerdown',close);window.addEventListener('keydown',escape);return()=>{window.removeEventListener('pointerdown',close);window.removeEventListener('keydown',escape);};
   },[]);
   useEffect(()=>()=>{if(demoReply.current)clearTimeout(demoReply.current);window.clearTimeout(toastTimer.current);},[]);
-  const chooseFloor=(next:Floor)=>{setFloorMenu(false);if(next===floor)return;setFloor(next);setDemoTime(0);setPoint(startPoint);position.current=startPoint;destination.current=null;setTarget(null);};
+  const chooseFloor=(next:Floor)=>{setFloorMenu(false);if(next===floor)return;const entry=randomStartPoint();setFloor(next);setDemoTime(0);setPoint(entry);position.current=entry;destination.current=null;setTarget(null);};
+  const walkToPerson=useCallback((person:Avatar)=>{if(person.floor!==floor){setFloorMenu(false);const entry=randomStartPoint();setFloor(person.floor);setDemoTime(0);setPoint(entry);position.current=entry;}move(person.x,person.y);},[floor,move]);
   const inviteUrl=new URL(location.pathname,location.origin);inviteUrl.searchParams.set('room',roomName);inviteUrl.searchParams.set('floor',floor);
   const copy=async()=>{try{await navigator.clipboard.writeText(inviteUrl.href);notify('Invite link copied');setModal(null);}catch{notify('Select the link to copy it manually');}};
   const react=(emoji:string)=>{room.react(emoji);if(demo){const peer=peers.find(p=>p.demo&&signal(local,p)>0);if(peer)setDemoReactions(old=>({...old,[peer.id]:{emoji:emoji==='👋'?'👋':'❤️',time:Date.now()+150}}));}};
@@ -89,7 +92,7 @@ function App(){
           <Dock {...media} onReact={react} chat={showChat} onChat={()=>setShowChat(s=>!s)} onProfile={()=>setModal('profile')} onInvite={()=>setModal('invite')}/>
           {showChat&&<Chat messages={[...room.messages,...(demo?demoMessages:[])].filter(m=>m.floor===floor).sort((a,b)=>a.time-b.time)} send={send} close={()=>setShowChat(false)} localId={id}/>}
         </div>
-        <People local={local} peers={peers} onMove={move} demo={demo} onDemo={()=>{setDemo(!demo);setDemoTime(0);}} streams={media.streams} localStream={media.localStream}/>
+        <People local={local} peers={peers} allRoomPeers={room.peers} onMove={move} onWalkTo={walkToPerson} demo={demo} onDemo={()=>{demoTouched.current=true;setDemo(!demo);setDemoTime(0);}} streams={media.streams} localStream={media.localStream} peerStates={media.peerStates} hasTurn={media.hasTurn}/>
       </div>
       <footer className="workspace-footer"><span><MapPin size={13}/> {floors[floor].name} <b>·</b> Orbit Workspace</span><span>{room.mode==='live'?<Wifi size={13}/>:<Zap size={13}/>} {room.mode==='live'?'Connected to Cloudflare':'Running in local preview'}</span></footer>
     </main>
