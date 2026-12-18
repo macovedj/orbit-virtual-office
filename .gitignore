@@ -4,6 +4,7 @@ dist/
 .wrangler/
 target/
 .wjs-pm-rollback/
+lean/.lake/
 
 # Local settings and keys, kept out of commits
 .env

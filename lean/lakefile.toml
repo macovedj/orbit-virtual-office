@@ -1,0 +1,6 @@
+name = "orbit_verify"
+version = "0.1.0"
+defaultTargets = ["Orbit"]
+
+[[lean_lib]]
+name = "Orbit"
