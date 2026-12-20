@@ -1,7 +1,7 @@
 import { memo, useMemo, useRef, useState } from 'react';
 import { Crosshair, Hand, Map, Minus, Plus, Radio, ScanLine } from 'lucide-react';
 import { FloorArt, FloorDefs } from './FloorArt';
-import { AvatarIcon, MediaElement } from './People';
+import { AvatarIcon, ExpandableVideo } from './People';
 import { HEIGHT, RADIUS, WIDTH, signal, zones, type Avatar } from './model';
 
 const Art = memo(FloorArt);
@@ -48,7 +48,7 @@ export function OfficeMap({local,peers,streams,reactions,move,target}:Props) {
           {reaction&&Date.now()-reaction.time<2700&&<text key={reaction.time} textAnchor="middle" y="-26" className="map-reaction">{reaction.emoji}</text>}
         </g>;})}
       </svg>
-      <div className="floating-peers">{peers.filter(p=>streams[p.id]&&(p.camera||p.sharing)&&signal(local,p)>0).slice(0,2).map(p=><div className="floating-peer" key={p.id}><MediaElement stream={streams[p.id]} video muted/><div><AvatarIcon person={p}/><strong>{p.name}</strong><span>{p.sharing?'Sharing screen':`${signal(local,p)}%`}</span></div></div>)}</div>
+      <div className="floating-peers">{peers.filter(p=>streams[p.id]&&(p.camera||p.sharing)&&signal(local,p)>0).slice(0,2).map(p=><div className="floating-peer" key={p.id}><ExpandableVideo stream={streams[p.id]} title={p.name} subtitle={p.sharing?'Sharing screen':'Camera'}/><div><AvatarIcon person={p}/><strong>{p.name}</strong><span>{p.sharing?'Sharing screen':`${signal(local,p)}%`}</span></div></div>)}</div>
       <div className="map-bottom-actions"><button aria-label="Zoom out" title="Zoom out" disabled={zoom<=.7} onClick={()=>setZoom(z=>Math.max(.7,Math.round((z-.15)*100)/100))}><Minus size={16}/></button><span>{Math.round(zoom*100)}%</span><button aria-label="Zoom in" title="Zoom in" disabled={zoom>=2.5} onClick={()=>setZoom(z=>Math.min(2.5,Math.round((z+.15)*100)/100))}><Plus size={16}/></button><i/><button aria-label="Reset map view" title="Reset map view" onClick={reset}><ScanLine size={15}/></button></div>
       <div className="minimap"><div><span>MINIMAP</span><Map size={11}/></div><svg viewBox="0 42 1000 535" onPointerDown={e=>{const matrix=e.currentTarget.getScreenCTM();if(!matrix)return;const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());setFollow(false);setZoom(z=>Math.max(z,1.4));setOffset({x:clamp(p.x-500,-300,300),y:clamp(p.y-310,-180,180)});}} aria-label="Minimap">
         {local.floor==='office'?zones.map(z=><rect key={z.id} x={z.x} y={z.y} width={z.w} height={z.h} rx="20" fill={z.fill} stroke={z.edge} strokeWidth="7"/>):<rect x="48" y="64" width="904" height="492" rx="30" fill={local.floor==='hall'?'#574c69':'#435f50'}/>}
